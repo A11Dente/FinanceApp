@@ -1,12 +1,21 @@
 package com.example.financeapp.practice
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import java.io.IOException
 import kotlin.time.measureTime
 
@@ -41,14 +50,21 @@ private suspend fun delayDemo(): Unit = coroutineScope {
 
 private suspend fun exercise1() {
     println("Начало")
-    // Вызовите здесь свою suspend-функцию расчёта баланса.
+    val balance = loadBalance()
+    println("Баланс: $balance ₽")
     println("Готово")
 }
 
-private suspend fun exercise2() {
-    val income = loadIncome()
-    println("Доход: $income ₽")
+private suspend fun loadBalance(): Int = loadIncome() - loadExpenses()
+
+private suspend fun exercise2(): Unit = coroutineScope {
+    val job = launch {
+        val income = loadIncome()
+        println("Доход: $income ₽")
+    }
     println("Запрос запущен")
+    job.join()
+    println("Все задачи завершены")
 }
 
 private suspend fun exercise3() {
@@ -57,40 +73,90 @@ private suspend fun exercise3() {
         println("Баланс: $balance ₽")
     }
     println("Последовательно: $sequentialTime")
-    // Замерьте второй вариант, где оба запроса уже запущены к моменту первого await().
+
+    val concurrentTime = measureTime {
+        coroutineScope {
+            val incomeDeferred = async { loadIncome() }
+            val expensesDeferred = async { loadExpenses() }
+            val balance = incomeDeferred.await() - expensesDeferred.await()
+            println("Баланс: $balance ₽")
+        }
+    }
+    println("Конкурентно: $concurrentTime")
 }
 
 private suspend fun exercise4() {
     println("Поток вызывающего кода: ${Thread.currentThread().name}")
-    val balance = readCachedBalance()
+    val balance = withContext(Dispatchers.IO) {
+        readCachedBalance()
+    }
+    println("Поток после возврата: ${Thread.currentThread().name}")
     println("Баланс из кеша: $balance ₽")
 }
 
 private suspend fun exercise5(): Unit = coroutineScope {
-    launch {
-        repeat(5) { step ->
-            delay(200)
-            println("Шаг ${step + 1}")
+    val job = launch {
+        try {
+            repeat(5) { step ->
+                delay(200)
+                println("Шаг ${step + 1}")
+            }
+        } finally {
+            println("Ресурс освобождён")
         }
     }
-    // Отмените дочернюю задачу и дождитесь её завершения.
+    delay(450)
+    job.cancelAndJoin()
+    println("Отмена завершена")
 }
 
 private suspend fun exercise6() {
-    val items = loadOperations(shouldFail = false)
-    println("Загружено операций: ${items.size}")
+    val fastResult = withTimeoutOrNull(300) {
+        loadOperations(shouldFail = false)
+    }
+    if (fastResult == null) {
+        println("300 мс. Время ожидания истекло.")
+    } else {
+        println("300 мс. Загружено операций: ${fastResult.size}.")
+    }
+
+    val slowResult = withTimeoutOrNull(1_200) {
+        loadOperations(shouldFail = false)
+    }
+    if (slowResult == null) {
+        println("1200 мс. Время ожидания истекло.")
+    } else {
+        println("1200 мс. Загружено операций: ${slowResult.size}.")
+    }
+
+    val retriedItems = try {
+        loadOperations(shouldFail = true)
+    } catch (error: IOException) {
+        println("Ошибка: ${error.message}")
+        loadOperations(shouldFail = false)
+    }
+    println("После повтора загружено операций: ${retriedItems.size}.")
 }
 
 private suspend fun exercise7() {
     val updates = operationUpdates()
     updates.collect { println(it) }
-    // Во второй подписке отфильтруйте расходы и преобразуйте их в строки.
+    updates
+        .filter { it.amount < 0 }
+        .map { "${it.title} — ${-it.amount} ₽" }
+        .collect { println(it) }
 }
 
-private suspend fun exercise8() {
+private suspend fun exercise8(): Unit = coroutineScope {
     val state = MutableStateFlow("Ожидание")
-    println(state.value)
-    // Запустите подписчика и обновите состояние при загрузке операций.
+    val updates = state.asStateFlow()
+    launch {
+        updates.take(3).collect { println(it) }
+    }
+    yield()
+    state.value = "Загрузка"
+    val items = loadOperations(false)
+    state.value = "Загружено: ${items.size}"
 }
 
 private suspend fun loadIncome(): Int {
@@ -125,7 +191,9 @@ private suspend fun loadOperations(shouldFail: Boolean): List<Operation> {
 }
 
 private fun operationUpdates() = flow {
+    println("Источник запущен")
     for (operation in operations) {
+        delay(200)
         emit(operation)
     }
 }
