@@ -1,4 +1,11 @@
 <resources>
+    <string name="editor_title">Новая операция</string>
+    <string name="editor_type_income">Доход</string>
+    <string name="editor_type_expense">Расход</string>
+    <string name="editor_amount_label">Сумма</string>
+    <string name="editor_description_label">Описание</string>
+    <string name="editor_save">Сохранить</string>
+    <string name="editor_save_failed">Не удалось сохранить операцию. Попробуйте снова.</string>
     <string name="transaction_count">Операций: %1$d</string>
     <string name="settings_title">Настройки</string>
     <string name="settings_show_balance">Показывать баланс</string>
